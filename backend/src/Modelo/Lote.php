@@ -16,6 +16,7 @@ final class Lote extends Entidade
     public function colunas(Catalogo $catalogo): ?array
     {
         $a = $this->atributos;
+        unset($a['_quantidadeBase']); // controle de concorrência, não é dado do lote
         $numero = self::texto($a['lote'] ?? null, 40);
         $vacina = $catalogo->vacina(self::texto($a['vacina'] ?? null, 80));
         $unidade = $catalogo->unidade(self::texto($a['unidade'] ?? null));

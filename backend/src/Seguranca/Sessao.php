@@ -50,6 +50,36 @@ final class Sessao
         }
     }
 
+    /**
+     * Confere a conta da sessão no banco a cada requisição: se ela foi
+     * desativada ou removida, a sessão termina; se o Administrador trocou o
+     * perfil ou o nome, a sessão passa a usar os dados atuais.
+     */
+    public static function revalidar(\PDO $pdo): void
+    {
+        $usuario = self::usuario();
+        if ($usuario === null) {
+            return;
+        }
+        $st = $pdo->prepare(
+            'SELECT u.codigo, u.nome, u.cpf, u.status, p.nome AS perfil
+             FROM usuarios u JOIN perfis p ON p.id = u.perfil_id WHERE u.id = ?'
+        );
+        $st->execute([(int) ($usuario['id'] ?? 0)]);
+        $conta = $st->fetch(\PDO::FETCH_ASSOC);
+        if ($conta === false || strcasecmp((string) $conta['status'], 'Ativo') !== 0) {
+            self::sair();
+            session_start();
+            return;
+        }
+        $_SESSION['usuario'] = array_merge($usuario, [
+            'codigo' => $conta['codigo'],
+            'nome' => $conta['nome'],
+            'cpf' => $conta['cpf'],
+            'perfil' => $conta['perfil'],
+        ]);
+    }
+
     /** Garante que há usuário logado; caso contrário responde 401. */
     public static function exigirLogin(): array
     {

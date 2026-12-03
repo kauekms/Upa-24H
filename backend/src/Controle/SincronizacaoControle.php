@@ -32,14 +32,18 @@ final class SincronizacaoControle
     {
         $usuario = Sessao::exigirLogin();
         $colecoes = [];
+        $versoes = [];
         $vazias = [];
         foreach ($this->repositorios as $chave => $repositorio) {
             $colecoes[$chave] = $repositorio->listar($usuario);
+            if (method_exists($repositorio, 'versoesListadas')) {
+                $versoes[$chave] = (object) $repositorio->versoesListadas();
+            }
             if (ControleAcesso::podeGravar($usuario, $chave) && !ControleAcesso::ehCidadao($usuario) && $repositorio->vazia()) {
                 $vazias[] = $chave;
             }
         }
-        Resposta::json(['success' => true, 'user' => $usuario, 'colecoes' => $colecoes, 'vazias' => $vazias]);
+        Resposta::json(['success' => true, 'user' => $usuario, 'colecoes' => $colecoes, 'versoes' => $versoes, 'vazias' => $vazias]);
     }
 
     public function gravar(Requisicao $req, array $parametros): void
@@ -57,6 +61,18 @@ final class SincronizacaoControle
             throw new HttpException(422, 'Envie a coleção no campo "lista".');
         }
         $gravados = $repositorio->sincronizar($lista, $usuario);
-        Resposta::json(['success' => true, 'colecao' => $chave, 'gravados' => $gravados]);
+        $resultado = method_exists($repositorio, 'resultado')
+            ? $repositorio->resultado()
+            : ['renomeados' => [], 'rejeitados' => [], 'conflitos' => [], 'versoes' => []];
+        Resposta::json([
+            'success' => true,
+            'colecao' => $chave,
+            'gravados' => $gravados,
+            // Objetos JSON ({}), mesmo vazios: a aplicação lê como mapa código → valor.
+            'renomeados' => (object) $resultado['renomeados'],
+            'rejeitados' => (object) $resultado['rejeitados'],
+            'conflitos' => $resultado['conflitos'],
+            'versoes' => (object) $resultado['versoes'],
+        ]);
     }
 }

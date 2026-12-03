@@ -20,6 +20,7 @@ header('Content-Type: text/html; charset=utf-8');
 
 try {
     $pdo = BancoDeDados::conexao();
+    Sessao::revalidar($pdo);
     $controle = new RelatorioControle($pdo, new Auditoria($pdo));
     echo $controle->documento((string) ($_GET['tipo'] ?? ''), $_GET);
 } catch (HttpException $e) {

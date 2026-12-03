@@ -405,6 +405,28 @@ const AuthAPI = (() => {
     }
   }
 
+  /**
+   * Com o banco ligado, a senha já foi conferida no MySQL e o navegador não
+   * recebe hashes de senha. Aqui só se abre a sessão local da conta que o
+   * servidor autenticou (a mesma que veio na carga do GET /sync).
+   */
+  async function abrirSessaoDoServidor(userServidor) {
+    const user = (window.UsuariosAPI?.getAll() || []).find(u => u.id === userServidor?.codigo);
+    if (!user) {
+      await window.Persistencia?.logout?.();
+      return { status: 500, body: { success: false, error: 'Conta autenticada no servidor, mas não encontrada nos dados carregados.' } };
+    }
+    if (!window.Permissoes?.perfilTemLoginWeb(user.perfil)) {
+      await window.Persistencia?.logout?.();
+      return { status: 403, body: { success: false, error: 'Esta conta não tem acesso a este sistema web.' } };
+    }
+    const { token, expiresAt } = criarSessao(user);
+    const safeUser = sanitizarUsuario(user);
+    setTokenLocal(token);
+    localStorage.setItem('upa_usuario', JSON.stringify(safeUser));
+    return { status: 200, body: { success: true, token, user: safeUser, expiresAt } };
+  }
+
   async function login(identificador, senha) {
     // Com o backend do XAMPP ativo, a senha é validada primeiro no MySQL e os
     // dados do perfil são carregados do banco antes de abrir a sessão local.
@@ -413,6 +435,7 @@ const AuthAPI = (() => {
       const r = await servidor.login(identificador, senha);
       if (!r.ok) return { status: r.status, body: r.body };
       await servidor.carregar();
+      return abrirSessaoDoServidor(r.body.user);
     }
 
     const url = USE_MOCK_API ? '/auth/login' : `${API_BASE_URL}/auth/login`;

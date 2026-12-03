@@ -56,16 +56,18 @@ final class Usuario extends Entidade
 
     public static function paraApp(array $linha): array
     {
-        return self::mesclar($linha['dados'] ?? null, [
+        // O hash da senha nunca sai do servidor: login e troca de senha são validados aqui.
+        $app = self::mesclar($linha['dados'] ?? null, [
             'id'       => $linha['codigo'],
             'nome'     => $linha['nome'],
             'cpf'      => $linha['cpf'],
             'email'    => $linha['email'],
             'telefone' => $linha['telefone'],
-            'senha'    => $linha['senha_hash'],
             'perfil'   => $linha['perfil_nome'],
             'unidade'  => $linha['unidade_nome'],
             'cargo'    => $linha['cargo'],
         ]);
+        unset($app['senha']);
+        return $app;
     }
 }

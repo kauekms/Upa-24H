@@ -7,6 +7,7 @@
  *   POST /auth/login        login validado no MySQL
  *   POST /auth/logout
  *   GET  /auth/me           usuário da sessão
+ *   POST /auth/senha        troca a própria senha (confere a atual)
  *   GET  /sync              carrega os dados permitidos ao perfil
  *   PUT  /sync/{colecao}    grava uma coleção nas tabelas
  *   GET  /relatorios        relatórios disponíveis
@@ -41,6 +42,7 @@ try {
         throw new HttpException(503, 'Banco de dados indisponível. Verifique se o MySQL do XAMPP está ligado.');
     }
 
+    Sessao::revalidar($pdo);
     $auditoria = new Auditoria($pdo);
     $auth = new AuthControle($pdo, $auditoria);
     $sync = new SincronizacaoControle($pdo);
@@ -51,6 +53,7 @@ try {
     $rotas->registrar('POST', '/auth/login', [$auth, 'login']);
     $rotas->registrar('POST', '/auth/logout', [$auth, 'logout']);
     $rotas->registrar('GET', '/auth/me', [$auth, 'me']);
+    $rotas->registrar('POST', '/auth/senha', [$auth, 'trocarSenha']);
     $rotas->registrar('GET', '/sync', [$sync, 'carregar']);
     $rotas->registrar('PUT', '/sync/{chave}', [$sync, 'gravar']);
     $rotas->registrar('GET', '/relatorios', [$relatorios, 'listar']);

@@ -47,7 +47,7 @@ final class UsuarioRepositorio extends Repositorio
         }
         $st = $this->pdo->prepare($sql . ' ORDER BY x.id');
         $st->execute($parametros);
-        return array_map([Usuario::class, 'paraApp'], $st->fetchAll());
+        return $this->paraAppComVersao($st->fetchAll());
     }
 
     /** Busca a conta para login, por CPF (com ou sem pontuação) ou e-mail. */
@@ -71,10 +71,44 @@ final class UsuarioRepositorio extends Repositorio
         return ControleAcesso::ehAdministrador($usuario) || $entidade->codigo() === ($usuario['codigo'] ?? null);
     }
 
-    protected function ajustar(array $colunas, array $usuario): array
+    /**
+     * - CPF e e-mail são únicos: um cadastro com CPF/e-mail de outra conta é
+     *   recusado (antes, o upsert sobrescrevia a conta existente).
+     * - Quem não é Administrador não altera o próprio perfil, CPF nem status.
+     */
+    protected function ajustar(array $colunas, array $usuario, Entidade $entidade): ?array
     {
+        $codigo = $colunas['codigo'];
+        $atual = $this->existente($codigo);
+        if ($atual !== null) {
+            // A senha de uma conta existente só muda por POST /auth/senha, que
+            // confere a senha atual. Pela sincronização, só na criação da conta.
+            unset($colunas['senha_hash']);
+        }
         if (!ControleAcesso::ehAdministrador($usuario)) {
-            $colunas['perfil_id'] = $this->catalogo->perfil((string) $usuario['perfil']);
+            if ($atual === null) {
+                return null;
+            }
+            $colunas['perfil_id'] = (int) $atual['perfil_id'];
+            $colunas['cpf'] = $atual['cpf'];
+            $colunas['status'] = $atual['status'];
+        }
+
+        $st = $this->pdo->prepare(
+            "SELECT 1 FROM usuarios WHERE codigo <> ? AND REPLACE(REPLACE(cpf, '.', ''), '-', '') = ? LIMIT 1"
+        );
+        $st->execute([$codigo, self::digitos($colunas['cpf'])]);
+        if ($st->fetchColumn() !== false) {
+            $this->rejeitar($codigo, 'Este CPF já está cadastrado em outra conta.');
+            return null;
+        }
+        if ($colunas['email'] !== null) {
+            $st = $this->pdo->prepare('SELECT 1 FROM usuarios WHERE codigo <> ? AND LOWER(email) = LOWER(?) LIMIT 1');
+            $st->execute([$codigo, $colunas['email']]);
+            if ($st->fetchColumn() !== false) {
+                $this->rejeitar($codigo, 'Este e-mail já está cadastrado em outra conta.');
+                return null;
+            }
         }
         return $colunas;
     }
@@ -82,12 +116,9 @@ final class UsuarioRepositorio extends Repositorio
     protected function gravar(array $colunas): int
     {
         // Conta nova sem senha não pode ser criada (senha_hash é obrigatória).
-        if (!isset($colunas['senha_hash'])) {
-            $st = $this->pdo->prepare('SELECT id FROM usuarios WHERE codigo = ? OR cpf = ?');
-            $st->execute([$colunas['codigo'], $colunas['cpf']]);
-            if ($st->fetchColumn() === false) {
-                return 0;
-            }
+        if (!isset($colunas['senha_hash']) && $this->existente($colunas['codigo']) === null) {
+            $this->rejeitar($colunas['codigo'], 'Conta nova sem senha não pode ser criada.');
+            return 0;
         }
         return parent::gravar($colunas);
     }

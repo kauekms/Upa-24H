@@ -170,6 +170,178 @@ async function testesNavegador() {
   }
 }
 
+/**
+ * Integridade com vários usuários ao mesmo tempo: códigos repetidos, CPF
+ * duplicado, agendamento de outra pessoa, autoria dos logs, baixas
+ * simultâneas no estoque e conta desativada com sessão aberta.
+ */
+async function testesIntegridade() {
+  console.log('\n=== Integridade com vários usuários ===');
+  const entrar = async (id, senha) => {
+    const c = cliente();
+    await c('/auth/login', { method: 'POST', corpo: { identificador: id, senha } });
+    return c;
+  };
+  const adm = await entrar('11144477735', 'admin');
+  const rec = await entrar('44477700083', 'recep123');
+  const cid = await entrar('33366699957', 'paciente123');
+  const sufixo = String(Date.now()).slice(-6);
+
+  // Dois navegadores geram o mesmo código para agendamentos diferentes
+  const codigo = `#8${sufixo}`;
+  const base = { data: '10/12/2030', especialidade: 'Clínica Geral', medico: 'Dr. Manoel Joaquim', unidade: 'Unidade Centro', status: 'Pendente' };
+  await rec('/sync/upa_agendamentos', { method: 'PUT', corpo: { lista: [{ ...base, id: codigo, paciente: 'Luciana Ferreira', cpf: '123.456.789-00', horario: '08:00', criadoEm: `${sufixo}-a` }] } });
+  const r2 = await adm('/sync/upa_agendamentos', { method: 'PUT', corpo: { lista: [{ ...base, id: codigo, paciente: 'Marcos Oliveira', cpf: '987.654.321-00', horario: '08:30', criadoEm: `${sufixo}-b` }] } });
+  const novo = r2.body.renomeados?.[codigo];
+  const pacienteDe = c => um(`SELECT ci.nome FROM agendamentos a JOIN cidadaos ci ON ci.id = a.cidadao_id WHERE a.codigo = '${c}'`);
+  verificar(pacienteDe(codigo) === 'Luciana Ferreira' && novo && pacienteDe(novo) === 'Marcos Oliveira',
+    `código repetido não sobrescreve: o segundo agendamento virou ${novo}`);
+
+  // Cidadão tenta tomar o agendamento de outra pessoa ou criar um novo
+  await cid('/sync/upa_agendamentos', { method: 'PUT', corpo: { lista: [
+    { ...base, id: codigo, paciente: 'Maria da Silva Santos', cpf: '333.666.999-57', horario: '08:00', status: 'Cancelado' },
+    { ...base, id: `#7${sufixo}`, paciente: 'Maria da Silva Santos', cpf: '333.666.999-57', horario: '09:00', unidade: `Unidade X${sufixo}` }
+  ] } });
+  verificar(pacienteDe(codigo) === 'Luciana Ferreira' && um(`SELECT status FROM agendamentos WHERE codigo = '${codigo}'`) === 'Pendente',
+    'cidadão não altera agendamento de outra pessoa');
+  verificar(um(`SELECT COUNT(*) FROM agendamentos WHERE codigo = '#7${sufixo}'`) === '0' && um(`SELECT COUNT(*) FROM unidades WHERE nome = 'Unidade X${sufixo}'`) === '0',
+    'cidadão não cria agendamento nem unidade pela API');
+
+  // Cadastro com CPF de outra conta é recusado
+  const contaAntes = um("SELECT CONCAT(codigo, '|', nome) FROM usuarios WHERE cpf = '222.555.888-46'");
+  const rCpf = await adm('/sync/upa_usuarios', { method: 'PUT', corpo: { lista: [{ id: `x-${sufixo}`, nome: 'Pessoa Nova', cpf: '222.555.888-46', email: `n${sufixo}@x.com`, senha: 'x123', perfil: 'Cidadão' }] } });
+  verificar(um("SELECT CONCAT(codigo, '|', nome) FROM usuarios WHERE cpf = '222.555.888-46'") === contaAntes && rCpf.body.rejeitados?.[`x-${sufixo}`],
+    'CPF já cadastrado não sobrescreve a conta existente');
+
+  // Log enviado pelo cidadão fica no nome dele
+  await cid('/sync/upa_logs', { method: 'PUT', corpo: { lista: [{ id: `LOG-${sufixo}`, dataHora: '02/12/2026 10:00:00', acao: 'Teste de autoria', usuario: 'Administrador do Sistema', tipo: 'Erro' }] } });
+  verificar(um(`SELECT usuario FROM logs_auditoria WHERE codigo = 'LOG-${sufixo}'`) === 'Maria da Silva Santos', 'log é gravado no nome de quem está logado');
+
+  // Duas salas de vacina dão baixa no mesmo lote partindo da mesma quantidade
+  const lote = (await adm('/sync')).body.colecoes.upa_vacinacao_estoque.find(l => l.quantidade >= 2);
+  const q0 = lote.quantidade;
+  for (const c of [rec, adm]) {
+    await c('/sync/upa_vacinacao_estoque', { method: 'PUT', corpo: { lista: [{ ...lote, quantidade: q0 - 1, _quantidadeBase: q0 }] } });
+  }
+  const q2 = Number(um(`SELECT quantidade FROM lotes WHERE codigo = '${lote.id}'`));
+  verificar(q2 === q0 - 2, `baixas simultâneas no lote ${lote.id} somam (${q0} → ${q2})`);
+  await adm('/sync/upa_vacinacao_estoque', { method: 'PUT', corpo: { lista: [{ ...lote, quantidade: q0, _quantidadeBase: q2 }] } });
+
+  // Conta desativada perde a sessão que já estava aberta
+  const idRec = um("SELECT id FROM usuarios WHERE cpf = '444.777.000-83'");
+  sql(`UPDATE usuarios SET status = 'Inativo' WHERE id = ${idRec}`);
+  const negado = (await rec('/sync')).status;
+  sql(`UPDATE usuarios SET status = 'Ativo' WHERE id = ${idRec}`);
+  verificar(negado === 401, `conta desativada perde a sessão aberta (HTTP ${negado})`);
+}
+
+/** CPF válido aleatório (para cadastros de teste que não colidem entre execuções). */
+function gerarCpf() {
+  const n = Array.from({ length: 9 }, () => Math.floor(Math.random() * 10));
+  const dv = base => { const s = base.reduce((t, d, i) => t + d * (base.length + 1 - i), 0) % 11; return s < 2 ? 0 : 11 - s; };
+  n.push(dv(n)); n.push(dv(n));
+  const d = n.join('');
+  return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+}
+
+/**
+ * Dois navegadores abertos ao mesmo tempo (Administrador e Recepção):
+ * alteração de um aparece sozinha no outro, edição sobre dado antigo vira
+ * conflito (sem sobrescrever), hashes de senha não ficam no navegador, troca
+ * de senha pelo servidor e conta desativada sai da tela aberta.
+ */
+async function testesDoisNavegadores() {
+  console.log('\n=== Dois usuários ao mesmo tempo no navegador ===');
+  const api = cliente();
+  await api('/auth/login', { method: 'POST', corpo: { identificador: '11144477735', senha: 'admin' } });
+  const sufixo = String(Date.now()).slice(-6);
+  const ag1 = `#6${sufixo}`;
+  const ag2 = `#5${sufixo}`;
+  const base = { paciente: 'Luciana Ferreira', cpf: '123.456.789-00', data: '15/12/2031', especialidade: 'Clínica Geral', medico: 'Dr. Manoel Joaquim', unidade: 'Unidade Centro', status: 'Pendente', badge: 'b-yellow' };
+  await api('/sync/upa_agendamentos', { method: 'PUT', corpo: { lista: [{ ...base, id: ag1, horario: '07:00' }, { ...base, id: ag2, horario: '07:15' }] } });
+
+  const entrar = async (cpf, senha) => {
+    const nav = await abrirNavegador();
+    const p = nav.pagina;
+    await p.navegar(`${BASE}/index.html`);
+    await p.avaliar('localStorage.clear(); sessionStorage.clear(); location.reload()');
+    await p.aguardar('document.getElementById("login-form-element")', 15000);
+    await p.avaliar(`(() => {
+      document.getElementById('login-username').value = '${cpf}';
+      document.getElementById('login-password').value = '${senha}';
+      document.getElementById('login-form-element').requestSubmit();
+    })()`);
+    await p.aguardar('App.usuario && !document.getElementById("login-overlay")', 20000);
+    await p.avaliar(`App.goTo('agendamentos')`);
+    await p.avaliar(`(() => { window.__avisos = []; const t = App.toast.bind(App); App.toast = (m, k) => { window.__avisos.push(m); return t(m, k); }; })()`);
+    return nav;
+  };
+  const navA = await entrar('111.444.777-35', 'admin');
+  const navR = await entrar('444.777.000-83', 'recep123');
+  const A = navA.pagina;
+  const R = navR.pagina;
+  try {
+    verificar(await A.avaliar(`JSON.parse(localStorage.upa_usuarios).every(u => !('senha' in u))`),
+      'hashes de senha não chegam ao navegador (nem para o Administrador)');
+
+    // Alteração do Administrador aparece sozinha na tela aberta da Recepção
+    await A.avaliar(`AgendamentosAPI.confirmar('${ag1}').then(() => Persistencia.enviarPendentes())`);
+    const t0 = Date.now();
+    let recebeu = true;
+    try {
+      await R.aguardar(`AgendamentosAPI.getAll().find(a => a.id === '${ag1}')?.status === 'Confirmado'`, 30000);
+    } catch { recebeu = false; }
+    verificar(recebeu, `alteração de outro usuário aparece sem recarregar (${Math.round((Date.now() - t0) / 1000)}s)`);
+
+    // Edição sobre versão antiga: recusada, sem desfazer a do outro
+    await A.avaliar(`AgendamentosAPI.cancelar({ id: '${ag2}', justificativa: 'Teste de conflito' }).then(() => Persistencia.enviarPendentes())`);
+    await R.avaliar(`AgendamentosAPI.confirmar('${ag2}').then(() => Persistencia.enviarPendentes())`);
+    await R.aguardar(`AgendamentosAPI.getAll().find(a => a.id === '${ag2}')?.status === 'Cancelado'`, 10000).catch(() => {});
+    verificar(um(`SELECT status FROM agendamentos WHERE codigo = '${ag2}'`) === 'Cancelado',
+      'edição feita sobre dado desatualizado não sobrescreve a de outra pessoa');
+    verificar(await R.avaliar(`AgendamentosAPI.getAll().find(a => a.id === '${ag2}')?.status === 'Cancelado' && window.__avisos.some(m => /outra pessoa alterou/.test(m))`),
+      'quem editou o dado antigo é avisado e recebe a versão atual');
+
+    // Troca de senha pelo servidor; depois disso, editar o próprio perfil continua funcionando
+    const trocar = (atual, nova) => R.avaliar(`(async () => {
+      const root = document.createElement('div');
+      root.innerHTML = '<input id="senha-atual" value="${atual}"><input id="senha-nova" value="${nova}"><input id="senha-confirma" value="${nova}">';
+      await App.alterarSenha(root);
+      return window.__avisos[window.__avisos.length - 1];
+    })()`);
+    verificar(/incorreta/i.test(await trocar('errada1', 'novaSenha9')), 'troca de senha com senha atual errada é recusada pelo servidor');
+    await trocar('recep123', 'novaSenha9');
+    const comNova = await cliente()('/auth/login', { method: 'POST', corpo: { identificador: '44477700083', senha: 'novaSenha9' } });
+    const tel = `(11) 9${sufixo.slice(0, 4)}-${sufixo.slice(2)}`;
+    await R.avaliar(`(UsuariosAPI.atualizarDados(App.usuario.id, { telefone: '${tel}' }), Persistencia.enviarPendentes())`);
+    await trocar('novaSenha9', 'recep123');
+    verificar(comNova.status === 200 && um("SELECT telefone FROM usuarios WHERE cpf = '444.777.000-83'") === tel,
+      'troca de senha validada no servidor e o perfil segue editável depois dela');
+
+    // Cadastro: o hash da conta nova vai ao banco e sai do navegador
+    const cpf = gerarCpf();
+    await A.avaliar(`UsuariosAPI.processarCadastro({ perfil: 'Cidadão', nome: 'Teste ${sufixo}', cpf: '${cpf}', email: 't${sufixo}@exemplo.com', senha: 'abc12345', sus: '898001${sufixo}000', nascimento: '1990-05-10' }).then(() => Persistencia.enviarPendentes())`);
+    verificar(/^pbkdf2:/.test(um(`SELECT senha_hash FROM usuarios WHERE cpf = '${cpf}'`) || '') &&
+      await A.avaliar(`JSON.parse(localStorage.upa_usuarios).every(u => !('senha' in u))`),
+      'conta cadastrada é gravada com hash e o hash não fica no navegador');
+
+    // Conta desativada: a tela aberta volta para o login sozinha
+    sql("UPDATE usuarios SET status = 'Inativo' WHERE cpf = '444.777.000-83'");
+    let saiu = true;
+    try { await R.aguardar('document.getElementById("login-form-element")', 30000); } catch { saiu = false; }
+    sql("UPDATE usuarios SET status = 'Ativo' WHERE cpf = '444.777.000-83'");
+    verificar(saiu, 'conta desativada é desconectada da tela que estava aberta');
+
+    // 403 (senha errada) e 401 (conta desativada) foram provocados pelo próprio teste.
+    const erros = [...A.limparErros(), ...R.limparErros()].filter(e => !/status of (401|403).*\/(auth\/senha|sync|auth\/me)/.test(e));
+    verificar(erros.length === 0, 'nenhum erro de JavaScript nos dois navegadores', erros.join(' | '));
+  } finally {
+    sql("UPDATE usuarios SET status = 'Ativo' WHERE cpf = '444.777.000-83'");
+    await navA.fechar();
+    await navR.fechar();
+  }
+}
+
 function testesEstrutura() {
   console.log('\n=== Estrutura do banco ===');
   const tabelas = Number(um("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'upa24h'"));
@@ -185,6 +357,8 @@ function testesEstrutura() {
   try {
     await testesApi();
     await testesNavegador();
+    await testesIntegridade();
+    await testesDoisNavegadores();
     testesEstrutura();
   } catch (err) {
     falhas++;

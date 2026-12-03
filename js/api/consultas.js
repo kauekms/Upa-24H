@@ -372,7 +372,8 @@ const ConsultasAPI = (() => {
       status: status || 'Agendada',
       badge: status === 'Concluída' ? 'b-green' : (status === 'Em Andamento' ? 'b-blue' : (status === 'Cancelada' ? 'b-red' : 'b-yellow')),
       cid: cid || '—',
-      data: new Date().toLocaleDateString('pt-BR')
+      data: new Date().toLocaleDateString('pt-BR'),
+      criadoEm: new Date().toISOString()
     };
 
     lista.push(novaConsulta);

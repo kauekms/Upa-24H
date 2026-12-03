@@ -373,7 +373,9 @@ const ExamesAPI = (() => {
 
     const prioridadeFinal = prioridade || 'Normal';
     const priorBadge = prioridadeFinal === 'Urgente' ? 'b-red' : prioridadeFinal === 'Média' ? 'b-orange' : 'b-gray';
-    const newId = `#EX-${Math.floor(8830 + Math.random() * 800)}`;
+    // Próximo número livre (antes era aleatório entre 8830 e 9629 e repetia códigos).
+    const numeros = getAll().map(e => parseInt(String(e.id || '').replace(/\D/g, ''), 10)).filter(n => !isNaN(n));
+    const newId = `#EX-${(numeros.length ? Math.max(...numeros) : 8829) + 1}`;
 
     const novoExame = {
       id: newId,
@@ -389,7 +391,8 @@ const ExamesAPI = (() => {
       prioridade: prioridadeFinal,
       priorBadge,
       status: 'Solicitado',
-      statusBadge: 'b-yellow'
+      statusBadge: 'b-yellow',
+      criadoEm: new Date().toISOString()
     };
 
     const lista = getAll();

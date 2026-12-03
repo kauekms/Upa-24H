@@ -15,8 +15,19 @@ use Upa\Repositorio\Catalogo;
  */
 abstract class Entidade
 {
+    /** Versão do registro que a aplicação tinha ao editar (null = registro novo ou sem controle). */
+    private ?string $versao = null;
+
     public function __construct(protected array $atributos)
     {
+        $versao = $atributos['_versao'] ?? null;
+        $this->versao = is_string($versao) && $versao !== '' ? $versao : null;
+        unset($this->atributos['_versao']); // controle de concorrência, não é dado do registro
+    }
+
+    public function versao(): ?string
+    {
+        return $this->versao;
     }
 
     /** Nome da tabela no banco. */
@@ -39,6 +50,12 @@ abstract class Entidade
     public function atributo(string $nome): mixed
     {
         return $this->atributos[$nome] ?? null;
+    }
+
+    /** Registro completo, como enviado pela aplicação. */
+    public function atributos(): array
+    {
+        return $this->atributos;
     }
 
     // ------------------------------------------------------------------

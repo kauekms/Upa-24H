@@ -44,6 +44,20 @@ const VacinacaoAPI = (() => {
 
   const ESTOQUE_MINIMO_PADRAO = 5;
 
+  /**
+   * Próximo código livre de uma lista ("APL-1009", "EST-008"): usa o maior
+   * número existente, e não o tamanho da lista, para não repetir códigos.
+   */
+  function proximoCodigo(lista, prefixo, inicio = 0, digitos = 0) {
+    const numeros = (lista || [])
+      .map(item => String(item?.id || ''))
+      .filter(id => id.startsWith(prefixo))
+      .map(id => parseInt(id.slice(prefixo.length), 10))
+      .filter(n => !isNaN(n));
+    const proximo = Math.max(inicio, ...numeros) + 1;
+    return prefixo + String(proximo).padStart(digitos, '0');
+  }
+
   function seedMinimosInicial() {
     return {
       'COVID-19 (Bivalente)': 10,
@@ -1250,7 +1264,7 @@ const VacinacaoAPI = (() => {
     const [dataParte, horaParte] = dataHoraFormatada.split(' ');
 
     const novaAplicacao = {
-      id: `APL-${1000 + aplicacoes.length + 1}`,
+      id: proximoCodigo(aplicacoes, 'APL-', 1000),
       cidadao,
       paciente: cidadao,
       cpf,
@@ -1437,13 +1451,14 @@ const VacinacaoAPI = (() => {
       itemFinal = estoque[idxExistente];
     } else {
       itemFinal = {
-        id: `EST-${String(estoque.length + 1).padStart(3, '0')}`,
+        id: proximoCodigo(estoque, 'EST-', 0, 3),
         vacina,
         lote,
         validade: validadeBR,
         quantidade,
         estoqueMinimo: minPadrao,
-        unidade
+        unidade,
+        criadoEm: new Date().toISOString()
       };
       estoque.unshift(itemFinal);
     }

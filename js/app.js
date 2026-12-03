@@ -59,6 +59,14 @@ const App = {
       await this.loadPartials();
       const versao = document.querySelector('.sidebar-versao');
       if (versao) versao.textContent += bancoOnline ? ' · Banco MySQL conectado' : ' · Modo local (sem banco)';
+      if (bancoOnline) {
+        // Dados gravados em outros computadores chegam pela atualização periódica.
+        window.addEventListener('upa:dados-atualizados', () => this.atualizarTelaComDadosNovos());
+        // Sessão encerrada pelo servidor (expirou ou a conta foi desativada).
+        window.addEventListener('upa:sessao-encerrada', () => {
+          if (this.usuario) this.sair({ motivo: 'Sua sessão foi encerrada pelo servidor. Entre novamente.', tipo: 'warning' });
+        });
+      }
 
       this.navegacao = await this.fetchJson('json/navegacao.json');
       this.carregarCache();
@@ -795,6 +803,53 @@ const App = {
     const foco = this._focoAntesDoModal;
     this._focoAntesDoModal = null;
     if (foco && document.contains(foco)) foco.focus?.();
+    // Chegaram dados novos enquanto o modal estava aberto: atualiza a tela agora.
+    if (this._telaDesatualizada) setTimeout(() => this.atualizarTelaComDadosNovos(), 0);
+  },
+
+  /**
+   * Redesenha a tela atual com os dados relidos do banco, mantendo filtros
+   * digitados e a posição da rolagem. Se houver um modal aberto ou o usuário
+   * estiver digitando num campo, espera para não atrapalhar.
+   */
+  async atualizarTelaComDadosNovos() {
+    if (!this.usuario || !this.currentPage) return;
+    const container = document.getElementById('screen-container');
+    const modalAberto = document.getElementById('app-modal')?.classList.contains('active');
+    const ativo = document.activeElement;
+    const digitando = ativo && container?.contains(ativo) && /^(INPUT|TEXTAREA|SELECT)$/.test(ativo.tagName);
+    if (modalAberto || digitando) {
+      this._telaDesatualizada = true;
+      if (digitando && !this._esperaFoco) {
+        this._esperaFoco = true;
+        ativo.addEventListener('blur', () => {
+          this._esperaFoco = false;
+          setTimeout(() => this.atualizarTelaComDadosNovos(), 0);
+        }, { once: true });
+      }
+      return;
+    }
+    this._telaDesatualizada = false;
+
+    const campos = {};
+    container?.querySelectorAll('input[id], select[id], textarea[id]').forEach(el => {
+      if (el.type === 'password' || el.type === 'file') return;
+      campos[el.id] = el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value;
+    });
+    const rolagem = window.scrollY;
+
+    await this.goTo(this.currentPage);
+
+    for (const [id, valor] of Object.entries(campos)) {
+      const el = document.getElementById(id);
+      if (!el || !container.contains(el)) continue;
+      const atual = el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value;
+      if (atual === valor) continue;
+      if (typeof valor === 'boolean') el.checked = valor; else el.value = valor;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    window.scrollTo(0, rolagem);
   },
 
   toast(msg, type = 'success') {
@@ -1334,6 +1389,17 @@ const App = {
     if (nova.length < 6) return this.toast('A nova senha deve ter pelo menos 6 caracteres.', 'warning');
     if (nova !== confirma) return this.toast('A confirmação não confere com a nova senha.', 'warning');
 
+    const limpar = () => ['#senha-atual', '#senha-nova', '#senha-confirma'].forEach(s => { const el = root.querySelector(s); if (el) el.value = ''; });
+
+    // Com o banco ligado, a senha é conferida e trocada no servidor (o
+    // navegador não guarda hashes de senha). A auditoria é gravada lá.
+    if (window.Persistencia?.online) {
+      const r = await window.Persistencia.trocarSenha(atual, nova);
+      if (!r.ok) return this.toast(r.body?.message || 'Não foi possível alterar a senha.', 'danger');
+      limpar();
+      return this.toast('Senha alterada com sucesso!', 'success');
+    }
+
     const registro = this.initUsuariosDB().find(u => u.id === this.usuario?.id);
     const ok = registro && await window.Crypto.verificarSenha(atual, registro.senha);
     if (!ok) return this.toast('Senha atual incorreta.', 'danger');
@@ -1346,7 +1412,7 @@ const App = {
       modulo: 'AUTH',
       descricao: 'Usuário alterou a própria senha de acesso.'
     });
-    ['#senha-atual', '#senha-nova', '#senha-confirma'].forEach(s => { const el = root.querySelector(s); if (el) el.value = ''; });
+    limpar();
     this.toast('Senha alterada com sucesso!', 'success');
   }
 };

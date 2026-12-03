@@ -45,10 +45,34 @@ final class LogRepositorio extends Repositorio
         return array_map([LogAuditoria::class, 'paraApp'], $st->fetchAll());
     }
 
+    /** Logs só são inseridos, nunca editados: não há versão a conferir. */
+    protected function versionado(): bool
+    {
+        return false;
+    }
+
     /** Qualquer usuário logado registra as próprias ações. */
     protected function permitido(Entidade $entidade, array $usuario): bool
     {
         return true;
+    }
+
+    /**
+     * O autor do registro é quem está logado: um usuário não grava ações em
+     * nome de outro. O Administrador mantém o autor informado, porque a carga
+     * inicial da trilha (tabela vazia) traz eventos de várias pessoas.
+     */
+    protected function ajustar(array $colunas, array $usuario, Entidade $entidade): ?array
+    {
+        if (ControleAcesso::ehAdministrador($usuario)) {
+            return $colunas;
+        }
+        $colunas['usuario'] = mb_substr((string) $usuario['nome'], 0, 120);
+        $colunas['usuario_id'] = (int) $usuario['id'];
+        $dados = json_decode((string) $colunas['dados'], true) ?: [];
+        $dados['usuario'] = $colunas['usuario'];
+        $colunas['dados'] = json_encode($dados, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return $colunas;
     }
 
     protected function gravar(array $colunas): int

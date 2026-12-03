@@ -32,7 +32,7 @@ final class CampanhaRepositorio extends Repositorio
     public function listar(array $usuario): array
     {
         $st = $this->pdo->query($this->consulta() . ' ' . $this->ordem());
-        return array_map([Campanha::class, 'paraApp'], $st->fetchAll());
+        return $this->paraAppComVersao($st->fetchAll());
     }
 
     /** Campanha nova é municipal: participa de todas as unidades (N:N campanha x unidade). */

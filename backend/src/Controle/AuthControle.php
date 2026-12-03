@@ -9,6 +9,7 @@ use Upa\Core\HttpException;
 use Upa\Core\Requisicao;
 use Upa\Core\Resposta;
 use Upa\Repositorio\Catalogo;
+use Upa\Repositorio\Repositorio;
 use Upa\Repositorio\UsuarioRepositorio;
 use Upa\Seguranca\Auditoria;
 use Upa\Seguranca\Senha;
@@ -81,6 +82,37 @@ final class AuthControle
         }
         Sessao::sair();
         Resposta::json(['success' => true]);
+    }
+
+    /** POST /auth/senha { atual, nova }: troca a própria senha, conferindo a atual. */
+    public function trocarSenha(Requisicao $req): void
+    {
+        $usuario = Sessao::exigirLogin();
+        $corpo = $req->corpo();
+        $atual = (string) ($corpo['atual'] ?? '');
+        $nova = (string) ($corpo['nova'] ?? '');
+        if ($atual === '' || $nova === '') {
+            throw new HttpException(400, 'Informe a senha atual e a nova senha.');
+        }
+        if (mb_strlen($nova) < 6) {
+            throw new HttpException(422, 'A nova senha deve ter pelo menos 6 caracteres.');
+        }
+        $st = $this->pdo->prepare('SELECT senha_hash FROM usuarios WHERE id = ?');
+        $st->execute([$usuario['id']]);
+        if (!Senha::verificar($atual, (string) $st->fetchColumn())) {
+            $this->auditoria->registrar('Aviso', 'AUTH', 'Troca de senha recusada',
+                "{$usuario['nome']} informou a senha atual incorreta.", $usuario, $req->ip());
+            throw new HttpException(403, 'Senha atual incorreta.');
+        }
+        $this->pdo->prepare('UPDATE usuarios SET senha_hash = ? WHERE id = ?')
+            ->execute([Senha::gerarHash($nova), $usuario['id']]);
+        $this->auditoria->registrar('Acesso', 'AUTH', 'Senha alterada',
+            "{$usuario['nome']} alterou a própria senha de acesso.", $usuario, $req->ip());
+
+        // Nova versão do registro da conta, para a aplicação continuar editando o perfil sem conflito.
+        $st = $this->pdo->prepare('SELECT dados, atualizado_em FROM usuarios WHERE id = ?');
+        $st->execute([$usuario['id']]);
+        Resposta::json(['success' => true, 'codigo' => $usuario['codigo'], 'versao' => Repositorio::versaoDe($st->fetch() ?: [])]);
     }
 
     /** GET /auth/me */

@@ -169,7 +169,10 @@ const UsuariosAPI = (() => {
     // Migra nomes antigos de unidade para "Unidade Centro" / "Unidade Julia"
     let precisaSalvar = (users.length === 0) || Unid.normalizarRegistros(users);
 
-    for (const sUser of seed) {
+    // Com o banco ligado, as contas vêm do MySQL (o Cidadão recebe só a dele):
+    // as contas de demonstração não são recriadas no navegador.
+    const usarSeed = !window.Persistencia?.online;
+    for (const sUser of usarSeed ? seed : []) {
       const sCpfLimpo = (sUser.cpf || '').replace(/\D/g, '');
       const idx = users.findIndex(u => 
         u.id === sUser.id || 
@@ -183,7 +186,9 @@ const UsuariosAPI = (() => {
         const u = users[idx];
         // Garante que a senha e perfil estejam presentes e funcionais
         const hashInvalido = u.senha && window.Crypto?.senhaEstaHasheada?.(u.senha) && window.Crypto?.hashEhValido && !window.Crypto.hashEhValido(u.senha);
-        if (!u.senha || hashInvalido) {
+        // Com o banco ligado o servidor não envia senhas: a conta não está
+        // "sem senha", e a senha do seed não deve ser recolocada aqui.
+        if ((!u.senha || hashInvalido) && !window.Persistencia?.online) {
           u.senha = sUser.senha;
           precisaSalvar = true;
         }
