@@ -36,14 +36,24 @@ final class UsuarioRepositorio extends Repositorio
                 LEFT JOIN unidades un ON un.id = x.unidade_id';
     }
 
-    /** Administrador vê todas as contas; os demais, apenas a própria. */
+    /**
+     * Administrador vê todas as contas. A equipe (Recepção e Profissional da
+     * Saúde) vê a própria e as dos cidadãos, que precisa localizar pelo CPF
+     * para agendar, vacinar e solicitar exames (nunca as senhas, que não saem
+     * do servidor). O Cidadão vê apenas a própria.
+     */
     public function listar(array $usuario): array
     {
         $sql = $this->consulta();
-        $parametros = [];
-        if (!ControleAcesso::ehAdministrador($usuario)) {
+        $parametros = ['id' => $usuario['id']];
+        if (ControleAcesso::ehAdministrador($usuario)) {
+            $parametros = [];
+        } elseif (ControleAcesso::ehCidadao($usuario)) {
             $sql .= ' WHERE x.id = :id';
-            $parametros['id'] = $usuario['id'];
+        } else {
+            $sql .= ' WHERE x.id = :id OR p.nome IN (:cidadao, :paciente)';
+            $parametros['cidadao'] = ControleAcesso::CIDADAO;
+            $parametros['paciente'] = ControleAcesso::PACIENTE;
         }
         $st = $this->pdo->prepare($sql . ' ORDER BY x.id');
         $st->execute($parametros);

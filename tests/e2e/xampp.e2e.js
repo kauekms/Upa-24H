@@ -284,6 +284,15 @@ async function testesDoisNavegadores() {
     verificar(await A.avaliar(`JSON.parse(localStorage.upa_usuarios).every(u => !('senha' in u))`),
       'hashes de senha não chegam ao navegador (nem para o Administrador)');
 
+    // A Recepção localiza o cidadão pelo CPF no agendamento (a lista de contas vem do banco)
+    await R.avaliar(`(() => { App.showNovoAgendamentoModal(); const c = document.getElementById('ag-cpf'); c.value = '33366699957'; c.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await esperar(300);
+    const achou = await R.avaliar(`[...document.querySelectorAll('#app-modal input')].some(i => i.value === 'Maria da Silva Santos')`);
+    await R.avaliar('App.closeModal()');
+    verificar(achou, 'Recepção localiza o cidadão pelo CPF ao criar agendamento');
+    verificar(await R.avaliar(`(() => { const u = JSON.parse(localStorage.upa_usuarios); return u.some(x => x.perfil === 'Cidadão' || x.perfil === 'Paciente') && !u.some(x => x.perfil === 'Administrador') && u.every(x => !('senha' in x)); })()`),
+      'equipe recebe as contas de cidadão (sem senha) e não as de outros funcionários');
+
     // Alteração do Administrador aparece sozinha na tela aberta da Recepção
     await A.avaliar(`AgendamentosAPI.confirmar('${ag1}').then(() => Persistencia.enviarPendentes())`);
     const t0 = Date.now();
